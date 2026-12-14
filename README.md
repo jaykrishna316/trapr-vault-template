@@ -92,7 +92,7 @@ runs every Sunday. **Watch** this repository (Watch, All activity) to get each r
 | `vaults/trapr.toml` | Optional hunt policy for every vault: owners and repos to ignore, sources, thresholds. All commented out by default. |
 | `trapr-sync.json` | Which repositories and branches the sync keeps marked. Protect adds to it. |
 | `trapr-findings.json` | The findings ledger, created by the first hunt. |
-| `.github/workflows/` | The protect, hunt and sync workflows. |
+| `.github/workflows/` | The protect, hunt and sync workflows, and **trapr add gate**, which adds the gate later if protect couldn't. |
 | `.github/trapr/trapr_template.py` | Small glue script the workflows use: registers projects, adds the gate, runs the health check. |
 
 To keep another branch marked, add it to the project's `branches` list in `trapr-sync.json`.
@@ -106,7 +106,7 @@ jaykrishna316/TrapR@7b4f8c940db9657fff03d2e3b309a2846efffbe1   # v2.0.0
 ```
 
 To upgrade, look up the commit of the new release tag (`git ls-remote https://github.com/jaykrishna316/TrapR
-refs/tags/vX.Y.Z`) and replace the commit and the version comment in all three workflows. The `trapr-gate` workflow
+refs/tags/vX.Y.Z`) and replace the commit and the version comment in the workflows (search for `7b4f8c9`). The `trapr-gate` workflow
 in each protected repository names its version too (`gate@v2.0.0`).
 
 ## When something goes wrong
@@ -116,7 +116,7 @@ in each protected repository names its version too (`gate@v2.0.0`).
 | "Nothing to do: no vaults yet" | Run **trapr protect** (step 3). |
 | "Add the TRAPR_TOKEN secret first" | Step 2. |
 | The health check says it can't read a repository | The token has expired or doesn't include that repository. Make a new token (step 2) and update the `TRAPR_TOKEN` secret. |
-| "trapr-gate: add it by hand" in the protect run's summary | The token lacks **Workflows: Read and write**. Add the file shown there to your repository as `.github/workflows/trapr-gate.yml`. |
+| "trapr-gate: not added yet" in the protect run's summary | The token lacks **Workflows: Read and write** on that repository. Add it to the token, then run **trapr add gate** (Actions) with the repository's name. |
 | Protect says the repository is already protected | It already has a vault here, or already carries TrapR marks. Protect each repository once. |
 | "is not private" | Make this repository private (Settings, General, Danger Zone). TrapR runs only in a private repository. |
 

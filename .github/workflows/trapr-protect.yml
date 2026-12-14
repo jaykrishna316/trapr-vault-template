@@ -126,7 +126,7 @@ jobs:
             echo "## Next"
             echo "1. Review and merge the pull request on **$REPO**: $PR"
             [ "$GATE" = "added" ] && echo "2. After the merge, make **trapr-gate** a required status check on $REPO (Settings, Rules)."
-            [ "$GATE" = "manual" ] && echo "2. Add the trapr-gate workflow shown above to $REPO, then make it a required status check."
+            [ "$GATE" = "manual" ] && echo "2. Give the TRAPR_TOKEN Workflows: Read and write, then run **trapr add gate** with $REPO (see above)."
             echo "3. Wire each canary into real code, so a copier can't delete it without breaking something."
             echo "4. The first hunt starts now. Watch this repo to get its result by email."
           } >> "$GITHUB_STEP_SUMMARY"

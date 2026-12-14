@@ -1,0 +1,55 @@
+# Adds the trapr-gate check to a repository you've already protected. Protect normally does this itself;
+# run this one if protect's summary said "trapr-gate: not added yet", once the TRAPR_TOKEN has
+# Workflows: Read and write on that repository.
+#
+# It adds the check to the protect pull request if that's still open, or opens a small pull request of
+# its own on the protected branch.
+
+name: trapr add gate
+on:
+  workflow_dispatch:
+    inputs:
+      repo:
+        description: "Protected repository (owner/name)"
+        required: true
+      vault:
+        description: "Vault path, only if this repository has more than one (e.g. vaults/app.trapr-vault.md)"
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  gate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check the token is there
+        env:
+          T: ${{ secrets.TRAPR_TOKEN }}
+        run: |
+          if [ -z "$T" ]; then
+            echo "::error::Add the TRAPR_TOKEN secret first: Settings, Secrets and variables, Actions (README, step 2)."
+            exit 1
+          fi
+
+      - uses: actions/checkout@v7
+
+      - name: Get TrapR's command-line tool (same version)
+        uses: actions/checkout@v7
+        with:
+          repository: jaykrishna316/TrapR
+          ref: 7b4f8c940db9657fff03d2e3b309a2846efffbe1   # v2.0.0
+          path: .trapr-tool
+          persist-credentials: false
+
+      - name: Add the trapr-gate check
+        id: gate
+        env:
+          TRAPR_TOKEN: ${{ secrets.TRAPR_TOKEN }}
+          REPO: ${{ inputs.repo }}
+          VAULT: ${{ inputs.vault }}
+        run: |
+          python3 .github/trapr/trapr_template.py add-gate --repo "$REPO" --vault "$VAULT"
+          [ "$(sed -n 's/^gate=//p' "$GITHUB_OUTPUT" | tail -1)" != "manual" ] || exit 1

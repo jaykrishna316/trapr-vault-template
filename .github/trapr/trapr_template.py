@@ -6,7 +6,8 @@ fills the gaps between them, so the whole setup is one token and one click.
                                 repo that isn't private, and before the first protect.
   register                       After protect: add the project to trapr-sync.json, so the sync keeps
                                  new files marked.
-  add-gate                       After protect: add the trapr-gate check to the protect pull request.
+  add-gate                       Add the trapr-gate check to the protect pull request, or to a pull
+                                 request of its own when that one is gone (the trapr add gate workflow).
   doctor                         Weekly health check of every vault (fails on an expired token).
 
 Standard library only. Never prints a token, a key or a vault's contents.
@@ -158,50 +159,97 @@ def cmd_register(args) -> int:
 
 
 # ---------------------------------------------------------------- add-gate
+def open_pr_from(repo: str, head: str, base: str) -> str | None:
+    """URL of an open pull request from head into base in repo, or None."""
+    if os.environ.get("TRAPR_TEMPLATE_GIT_BASE"):
+        return os.environ.get("TRAPR_TEMPLATE_TEST_PR") if head == os.environ.get("TRAPR_TEMPLATE_TEST_PR_HEAD") else None
+    owner = repo.split("/")[0]
+    try:
+        prs = api(f"repos/{repo}/pulls?state=open&head={owner}:{head}&base={base}", os.environ.get("TRAPR_TOKEN"))
+    except Exception:
+        return None
+    return prs[0]["html_url"] if isinstance(prs, list) and prs else None
+
+
 def cmd_add_gate(args) -> int:
-    if not REPO_RE.match(args.repo) or not BRANCH_RE.match(args.branch) or not BRANCH_RE.match(args.pr_branch):
-        sys.exit(f"::error::Unexpected repo or branch: {args.repo!r} {args.branch!r} {args.pr_branch!r}")
+    if not REPO_RE.match(args.repo):
+        sys.exit(f"::error::Unexpected repo: {args.repo!r}")
+    vault, branch = args.vault, args.branch
+    if not vault or not branch:     # a retry from the trapr add gate workflow: look the project up
+        projs = [p for p in load_config()["projects"] if p.get("repo") == args.repo
+                 and (not vault or p.get("vault") == vault.removeprefix("./"))]
+        if len(projs) != 1:
+            sys.exit(f"::error::{len(projs)} projects for {args.repo} in trapr-sync.json; "
+                     + ("run trapr protect first." if not projs else "name the vault."))
+        vault = vault or projs[0]["vault"]
+        branch = branch or projs[0].get("primary") or projs[0]["branches"][0]
+    if not BRANCH_RE.match(branch) or (args.pr_branch and not BRANCH_RE.match(args.pr_branch)):
+        sys.exit(f"::error::Unexpected branch: {branch!r} {args.pr_branch!r}")
     vaults_repo = os.environ.get("GITHUB_REPOSITORY", "")
-    gate = sh(sys.executable, str(TOOL), "gate-workflow", "--vault", str(ROOT / args.vault),
-              "--vaults-repo", vaults_repo, "--branch", args.branch).stdout
+    gate = sh(sys.executable, str(TOOL), "gate-workflow", "--vault", str(ROOT / vault),
+              "--vaults-repo", vaults_repo, "--branch", branch).stdout
     if not gate.strip().startswith("#") or "trapr-gate" not in gate:
         sys.exit("::error::trapr gate-workflow printed something unexpected.")
 
+    # where the gate goes: the protect pull request if it's still open, else a pull request of its own
+    head, pr_url, new_pr = args.pr_branch, args.pr_url, False
+    if not head:
+        for h in (f"trapr/protect-{branch}", "trapr/protect"):
+            if (url := open_pr_from(args.repo, h, branch)):
+                head, pr_url = h, url
+                break
+        else:
+            head, new_pr = f"trapr/gate-{branch}", True
+
     def by_hand(why: str) -> int:
         print(f"::warning::The trapr-gate check wasn't added to {args.repo}: {why}")
-        summary("## trapr-gate: add it by hand\n\n"
-                f"{why}\n\nAdd this file to {args.repo} as `{GATE_PATH}` (it holds no secret), "
-                "or give the TRAPR_TOKEN **Workflows: Read and write** and run protect on a new repo next time.\n\n"
-                f"```yaml\n{gate.rstrip()}\n```")
+        summary("## trapr-gate: not added yet\n\n"
+                f"{why}\n\nOnce the TRAPR_TOKEN has **Workflows: Read and write** on {args.repo}, run the "
+                f"**trapr add gate** workflow here with `{args.repo}`. Or add this file to {args.repo} yourself as "
+                f"`{GATE_PATH}` on `{branch}` (it holds no secret):\n\n```yaml\n{gate.rstrip()}\n```")
         output(gate="manual")
         return 0
 
     with tempfile.TemporaryDirectory(prefix="trapr-gate-") as tmp:
         d = Path(tmp) / "repo"
-        r = sh("git", "clone", "-q", "--depth", "1", "--branch", args.pr_branch, remote(args.repo), str(d), check=False)
+        r = sh("git", "clone", "-q", "--depth", "1", "--branch", branch if new_pr else head, remote(args.repo), str(d),
+               check=False)
         if r.returncode != 0:
-            return by_hand(f"couldn't fetch the `{args.pr_branch}` branch ({scrub(r.stderr.strip())[-200:]}).")
+            return by_hand(f"couldn't fetch `{branch if new_pr else head}` ({scrub(r.stderr.strip())[-200:]}).")
         target = d / GATE_PATH
         if target.exists():
-            print(f"{args.repo} already has {GATE_PATH}; left as it is.")
+            print(f"{args.repo} already has {GATE_PATH} on {branch if new_pr else head}; left as it is.")
             output(gate="exists")
             return 0
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(gate)
         sh("git", "add", GATE_PATH, cwd=d)
         sh("git", *BOT, "commit", "-q", "-m", "Add the trapr-gate check", cwd=d)
-        r = sh("git", "push", "-q", "origin", f"HEAD:refs/heads/{args.pr_branch}", cwd=d, check=False)
+        # trapr/gate-<branch> is ours alone, so a retry may replace it
+        r = sh("git", "push", "-q", *(["--force"] if new_pr else []), "origin", f"HEAD:refs/heads/{head}", cwd=d,
+               check=False)
         if r.returncode != 0:
-            err = scrub(r.stderr.strip())[-300:]
+            err = scrub(r.stderr.strip()).replace("\n", " ")[-300:]
             if "workflow" in err.lower():
-                return by_hand("the token can't change workflow files (it needs Workflows: Read and write).")
-            return by_hand(f"the push was refused ({err}).")
-    print(f"Added {GATE_PATH} to the {args.pr_branch} pull request on {args.repo}.")
-    output(gate="added")
-    num = re.search(r"/pull/(\d+)$", args.pr_url or "")
-    if num and os.environ.get("TRAPR_TEMPLATE_GIT_BASE") is None:
+                return by_hand(f"GitHub refused the token for workflow files: {err}")
+            return by_hand(f"the push was refused: {err}")
+    if new_pr and not os.environ.get("TRAPR_TEMPLATE_GIT_BASE"):
+        body = ("Adds TrapR's **trapr-gate** check: every source file must carry a TrapR build reference before it "
+                f"reaches `{branch}`. The file holds no secret. After you merge, make trapr-gate a required status "
+                "check (Settings, Rules); the private sync marks new files for you.")
+        try:
+            pr_url = api(f"repos/{args.repo}/pulls", os.environ.get("TRAPR_TOKEN"), "POST",
+                         {"title": "Add the trapr-gate check", "head": head, "base": branch, "body": body})["html_url"]
+        except Exception as e:
+            return by_hand(f"pushed `{head}`, but couldn't open the pull request ({scrub(str(e))[:150]}).")
+    print(f"Added {GATE_PATH} on {args.repo}: {pr_url or head}")
+    output(gate="added", pull_request=pr_url or "")
+    summary(f"## trapr-gate\n\nAdded to {args.repo}: {pr_url or head}. After the merge, make **trapr-gate** a "
+            f"required status check on `{branch}`.")
+    num = re.search(r"/pull/(\d+)$", pr_url or "")
+    if num and not new_pr and os.environ.get("TRAPR_TEMPLATE_GIT_BASE") is None:
         note = ("TrapR also added the **trapr-gate** check to this pull request. After you merge, make it a "
-                "required status check on `" + args.branch + "` (Settings, Rules), so files without a build "
+                "required status check on `" + branch + "` (Settings, Rules), so files without a build "
                 "reference can't merge. The private sync marks them for you.")
         try:
             api(f"repos/{args.repo}/issues/{num.group(1)}/comments", os.environ.get("TRAPR_TOKEN"), "POST", {"body": note})
@@ -252,9 +300,9 @@ def main() -> int:
     p.set_defaults(fn=cmd_register)
     p = sub.add_parser("add-gate")
     p.add_argument("--repo", required=True)
-    p.add_argument("--vault", required=True)
-    p.add_argument("--branch", required=True)
-    p.add_argument("--pr-branch", default="trapr/protect")
+    p.add_argument("--vault", default="", help="default: the repo's vault in trapr-sync.json")
+    p.add_argument("--branch", default="", help="default: the project's primary branch in trapr-sync.json")
+    p.add_argument("--pr-branch", default="", help="default: the open protect pull request, else a new one")
     p.add_argument("--pr-url", default="")
     p.set_defaults(fn=cmd_add_gate)
     p = sub.add_parser("doctor")
