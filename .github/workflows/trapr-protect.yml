@@ -29,6 +29,10 @@ on:
         description: "Branch to protect. Empty means the repository's default branch."
         required: false
         default: ""
+      name:
+        description: "Vault name. Empty means the repository's name; set one if you protect two repos with the same name."
+        required: false
+        default: ""
 
 permissions:
   contents: write      # commit the vault and trapr-sync.json to this repo
@@ -60,7 +64,12 @@ jobs:
           REPO: ${{ inputs.repo }}
           WANT: ${{ inputs.branch }}
         run: |
-          if [ -n "$WANT" ]; then echo "name=$WANT" >> "$GITHUB_OUTPUT"; exit 0; fi
+          if [ -n "$WANT" ]; then
+            echo "name=$WANT" >> "$GITHUB_OUTPUT"
+            echo "pr=trapr/protect-$WANT" >> "$GITHUB_OUTPUT"   # one pull request branch per protected branch
+            exit 0
+          fi
+          echo "pr=trapr/protect" >> "$GITHUB_OUTPUT"
           b=$(gh api "repos/$REPO" --jq .default_branch) || {
             echo "::error::The TRAPR_TOKEN can't see $REPO. Add that repository to the token (README, step 2)."; exit 1; }
           echo "name=$b" >> "$GITHUB_OUTPUT"
@@ -71,6 +80,8 @@ jobs:
         with:
           repo: ${{ inputs.repo }}
           branch: ${{ inputs.branch }}
+          name: ${{ inputs.name }}
+          pr-branch: ${{ steps.branch.outputs.pr }}
           license: ${{ inputs.license }}
           copyright-owner: ${{ inputs.copyright-owner }}
           push-token: ${{ secrets.TRAPR_TOKEN }}
@@ -99,7 +110,7 @@ jobs:
           REPO: ${{ inputs.repo }}
           VAULT: ${{ steps.protect.outputs.vault }}
           BRANCH: ${{ steps.branch.outputs.name }}
-          PR_BRANCH: ${{ steps.protect.outputs.branch || 'trapr/protect' }}
+          PR_BRANCH: ${{ steps.branch.outputs.pr }}
           PR_URL: ${{ steps.protect.outputs.pull-request }}
         run: |
           python3 .github/trapr/trapr_template.py add-gate --repo "$REPO" --vault "$VAULT" \

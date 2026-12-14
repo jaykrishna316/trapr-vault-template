@@ -139,8 +139,8 @@ def cmd_register(args) -> int:
     if not (ROOT / vault).is_file():
         sys.exit(f"::error::{vault} isn't in this repo; protect may have failed.")
     cfg = load_config()
-    if any(p.get("repo") == args.repo for p in cfg["projects"]):
-        print(f"{args.repo} is already in trapr-sync.json.")
+    if any(p.get("repo") == args.repo and p.get("vault") == vault for p in cfg["projects"]):
+        print(f"{args.repo} ({vault}) is already in trapr-sync.json.")
         return 0
     proj = {"repo": args.repo, "vault": vault, "branches": [args.branch], "primary": args.branch}
     if args.owner:
