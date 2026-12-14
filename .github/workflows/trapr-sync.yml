@@ -1,0 +1,55 @@
+# Keeps TrapR's build references and fingerprints current on every repository in trapr-sync.json.
+# The trapr protect workflow adds each repository it protects, so there's nothing to edit by hand.
+#
+# It runs every 6 hours. A repository's trapr-gate check can also start it at once for a pull request
+# with unmarked files, if you give that repository the optional TRAPR_DISPATCH_TOKEN (README, Optional).
+# The key never leaves this private repo; the protected repositories get only comment lines.
+#
+# Secret needed: TRAPR_TOKEN (README, step 2).
+
+name: trapr sync
+on:
+  schedule:
+    - cron: "41 */6 * * *"
+  workflow_dispatch:
+    inputs:
+      pr:
+        description: "only this pull request number (sent by the trapr-gate check)"
+        required: false
+      repo:
+        description: "owner/name of the repo the pull request is in"
+        required: false
+
+permissions:
+  contents: write                # commit the updated vaults back to this repo
+
+concurrency:
+  group: trapr-sync-${{ inputs.repo || 'all' }}-${{ inputs.pr || 'branches' }}
+  cancel-in-progress: false
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      ready: ${{ steps.ready.outputs.ready }}
+    steps:
+      - uses: actions/checkout@v7
+      - id: ready
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 .github/trapr/trapr_template.py ready --for sync
+
+  sync:
+    needs: check
+    if: ${{ needs.check.outputs.ready == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: jaykrishna316/TrapR/sync@7b4f8c940db9657fff03d2e3b309a2846efffbe1   # v2.0.0
+        with:
+          token: ${{ secrets.TRAPR_TOKEN }}
+          config: trapr-sync.json
+          pr: ${{ inputs.pr }}
+          repo: ${{ inputs.repo }}

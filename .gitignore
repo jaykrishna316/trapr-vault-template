@@ -1,0 +1,4 @@
+# Working files from TrapR runs. Never commit these; the reports go to each run's artifacts.
+trapr-reports/
+.trapr-tool/
+__pycache__/

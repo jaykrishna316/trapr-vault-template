@@ -1,0 +1,121 @@
+# Protect one of your repositories with TrapR. Run it from the Actions tab: trapr protect, Run workflow,
+# then type the repository as owner/name. Once per repository.
+#
+# What it does, all on GitHub's runner and in your own account:
+#   1. makes a secret key and commits the vault to vaults/ in THIS private repo (TrapR never sees it),
+#   2. opens a pull request on the repository with build references and canaries,
+#   3. adds the trapr-gate check to that pull request,
+#   4. adds the repository to trapr-sync.json, so new files stay marked,
+#   5. starts the first hunt, which posts "TrapR weekly hunt" in this repo's issues within minutes.
+#
+# Secret needed: TRAPR_TOKEN (README, step 2).
+
+name: trapr protect
+on:
+  workflow_dispatch:
+    inputs:
+      repo:
+        description: "Repository to protect (owner/name)"
+        required: true
+      license:
+        description: "SPDX license id for file headers, e.g. MIT. Leave empty for none."
+        required: false
+        default: ""
+      copyright-owner:
+        description: "Copyright holder for the headers (with a license)"
+        required: false
+        default: ""
+      branch:
+        description: "Branch to protect. Empty means the repository's default branch."
+        required: false
+        default: ""
+
+permissions:
+  contents: write      # commit the vault and trapr-sync.json to this repo
+
+concurrency:
+  group: trapr-protect-${{ inputs.repo }}
+  cancel-in-progress: false
+
+jobs:
+  protect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Check the token is there
+        env:
+          T: ${{ secrets.TRAPR_TOKEN }}
+        run: |
+          if [ -z "$T" ]; then
+            echo "::error::Add the TRAPR_TOKEN secret first: Settings, Secrets and variables, Actions (README, step 2)."
+            exit 1
+          fi
+
+      - uses: actions/checkout@v7
+
+      - name: Find the branch
+        id: branch
+        env:
+          GH_TOKEN: ${{ secrets.TRAPR_TOKEN }}
+          REPO: ${{ inputs.repo }}
+          WANT: ${{ inputs.branch }}
+        run: |
+          if [ -n "$WANT" ]; then echo "name=$WANT" >> "$GITHUB_OUTPUT"; exit 0; fi
+          b=$(gh api "repos/$REPO" --jq .default_branch) || {
+            echo "::error::The TRAPR_TOKEN can't see $REPO. Add that repository to the token (README, step 2)."; exit 1; }
+          echo "name=$b" >> "$GITHUB_OUTPUT"
+
+      - name: Protect
+        id: protect
+        uses: jaykrishna316/TrapR/protect@7b4f8c940db9657fff03d2e3b309a2846efffbe1   # v2.0.0
+        with:
+          repo: ${{ inputs.repo }}
+          branch: ${{ inputs.branch }}
+          license: ${{ inputs.license }}
+          copyright-owner: ${{ inputs.copyright-owner }}
+          push-token: ${{ secrets.TRAPR_TOKEN }}
+
+      - name: Get TrapR's command-line tool (same version)
+        uses: actions/checkout@v7
+        with:
+          repository: jaykrishna316/TrapR
+          ref: 7b4f8c940db9657fff03d2e3b309a2846efffbe1   # v2.0.0
+          path: .trapr-tool
+          persist-credentials: false
+
+      - name: Keep the repository marked
+        env:
+          REPO: ${{ inputs.repo }}
+          VAULT: ${{ steps.protect.outputs.vault }}
+          BRANCH: ${{ steps.branch.outputs.name }}
+          OWNER: ${{ inputs.copyright-owner }}
+        run: python3 .github/trapr/trapr_template.py register --repo "$REPO" --vault "$VAULT" --branch "$BRANCH" --owner "$OWNER"
+
+      - name: Add the trapr-gate check to the pull request
+        id: gate
+        continue-on-error: true
+        env:
+          TRAPR_TOKEN: ${{ secrets.TRAPR_TOKEN }}
+          REPO: ${{ inputs.repo }}
+          VAULT: ${{ steps.protect.outputs.vault }}
+          BRANCH: ${{ steps.branch.outputs.name }}
+          PR_BRANCH: ${{ steps.protect.outputs.branch || 'trapr/protect' }}
+          PR_URL: ${{ steps.protect.outputs.pull-request }}
+        run: |
+          python3 .github/trapr/trapr_template.py add-gate --repo "$REPO" --vault "$VAULT" \
+            --branch "$BRANCH" --pr-branch "$PR_BRANCH" --pr-url "$PR_URL"
+
+      - name: Next steps
+        env:
+          REPO: ${{ inputs.repo }}
+          PR: ${{ steps.protect.outputs.pull-request }}
+          GATE: ${{ steps.gate.outputs.gate }}
+        run: |
+          {
+            echo "## Next"
+            echo "1. Review and merge the pull request on **$REPO**: $PR"
+            [ "$GATE" = "added" ] && echo "2. After the merge, make **trapr-gate** a required status check on $REPO (Settings, Rules)."
+            [ "$GATE" = "manual" ] && echo "2. Add the trapr-gate workflow shown above to $REPO, then make it a required status check."
+            echo "3. Wire each canary into real code, so a copier can't delete it without breaking something."
+            echo "4. The first hunt starts now. Watch this repo to get its result by email."
+          } >> "$GITHUB_STEP_SUMMARY"

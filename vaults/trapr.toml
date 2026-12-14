@@ -1,0 +1,19 @@
+# Optional hunt policy for every vault in this folder. Every key is optional; with all of them
+# commented out, TrapR uses its calibrated defaults. A typo or an unknown key stops the hunt
+# instead of loosening it, so the weekly run tells you at once.
+#
+# Repos that are yours or that you've allowed: never reported.
+# exclude_owners = ["your-github-name", "your-org"]
+# allow_repos    = ["someone/fork-you-approved"]
+#
+# Paths inside suspect repos to ignore (vendored copies, generated code).
+# skip_paths = ["vendor/", "third_party/"]
+#
+# Where to look each week: code, forks, pypi, npm, crates.
+# sources = ["code", "forks", "pypi", "npm"]
+#
+# How much evidence each grade needs. Raise these only if you get matches you don't want.
+# [thresholds]
+# moderate   = 0.35
+# strong     = 0.6
+# min_shared = 10

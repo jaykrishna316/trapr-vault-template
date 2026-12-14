@@ -1,0 +1,68 @@
+# The weekly copy hunt, plus a health check that fails the run when something is broken (an expired
+# token, a public vaults repo), so a problem never looks like a quiet week.
+#
+# Results land in this repo's issues: one "TrapR weekly hunt" issue that gets a comment after every run,
+# and one issue per new suspect repository. Label a suspect trapr:credited, trapr:allowed or
+# trapr:dismissed (or close it) and it isn't raised again unless the evidence grows.
+#
+# Secret needed: TRAPR_TOKEN (README, step 2). The hunt uses it for GitHub code search.
+
+name: trapr hunt
+on:
+  schedule:
+    - cron: "17 14 * * 0"        # Sundays 14:17 UTC; change to suit
+  workflow_dispatch:
+  workflow_run:                  # the first hunt, right after a protect run
+    workflows: ["trapr protect"]
+    types: [completed]
+
+permissions:
+  contents: write                # commit the findings ledger
+  issues: write                  # the weekly issue and one issue per new suspect
+
+concurrency:
+  group: trapr-hunt
+  cancel-in-progress: false
+
+jobs:
+  check:
+    if: ${{ github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      ready: ${{ steps.ready.outputs.ready }}
+    steps:
+      - uses: actions/checkout@v7
+      - id: ready
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 .github/trapr/trapr_template.py ready --for hunt
+
+  hunt:
+    needs: check
+    if: ${{ needs.check.outputs.ready == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: jaykrishna316/TrapR@7b4f8c940db9657fff03d2e3b309a2846efffbe1   # v2.0.0
+        with:
+          vaults: "vaults/*.trapr-vault.md"
+          search-token: ${{ secrets.TRAPR_TOKEN }}
+
+      - name: Get TrapR's command-line tool (same version)
+        if: ${{ always() }}
+        uses: actions/checkout@v7
+        with:
+          repository: jaykrishna316/TrapR
+          ref: 7b4f8c940db9657fff03d2e3b309a2846efffbe1   # v2.0.0
+          path: .trapr-tool
+          persist-credentials: false
+
+      - name: Health check (fails the run if something is broken)
+        if: ${{ always() }}
+        env:
+          GITHUB_TOKEN: ${{ secrets.TRAPR_TOKEN }}
+          TRAPR_TOKEN: ${{ secrets.TRAPR_TOKEN }}
+        run: python3 .github/trapr/trapr_template.py doctor
